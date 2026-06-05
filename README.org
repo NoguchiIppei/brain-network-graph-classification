@@ -1,0 +1,120 @@
+* 概要
+
+- 各フォルダ内の makeit.sh を実行し，以下の流れで eGCTs の実験を行う
+ 1. トポロジの生成 
+    - data フォルダにある実データや nstools の SB ネットワーク生成を用いてグラフ G を生成
+        - 実データの場合は reduce_graph.py で閾値処理
+        - 人工データの場合は 各種生成に必要なパラメータを設置
+ 2. 実験の実行
+    実験は主に `makeit.sh` によって自動化されており，内部で以下のパイプラインが各グラフ（ネットワーク）に対して順に実行される
+
+    1) 固有値・固有ベクトルの算出 (make_graph_* 関数)
+       - 生成されたネットワークのトポロジファイルから，`graph_stats` ツールを用いて正規化ラプラシアン行列の固有値と固有ベクトルを算出
+
+    2) 最適なシフト量の探索 (OPT_SHIFT 条件の場合のみ)
+       - `find_opt_c.sh` (内部で `calc_error.py` を呼び出し) を使用して，指定したランク数における近似誤差が最小となるシフト量 `c` を探索します．
+       - 実行例: 
+         : ./find_opt_c.sh $n $r "eig_N-tmp.dat"
+
+    3) 固有値シフトとグラスマン多様体上の点の生成 (make_result_* 関数)
+       - `shift_vec.py` を用いて，算出された固有値に指定のシフト量（NO: 0, AVERAGE: 1, OPT: 探索値）を適用し，絶対値の大きい順に `r` 個の固有ベクトルを選択
+       - 選択されたベクトルのデータをパイプ（|）で `convert_to_subspace.py` に直接渡し，正規直交化された部分空間の基底行列として `.npy` ファイルに保存
+       - 実行例: 
+         : python shift_vec.py eig_N.dat eigvec_N.dat $r $opt_c | python convert_to_subspace.py "output.npy"
+
+    4) 類似度行列 W の構築と評価 (get_* 関数)
+       - 全ネットワーク分の `.npy` ファイルパスをリスト化し，標準入力として `make_W_main2.py` に渡すことで，各ネットワーク間の類似度行列 W を一括で算出
+       - 出力された類似度行列 W をさらにパイプで `spectral_eval.py` に渡し，正解ラベルデータと比較することで，最終的なクラスタリングの正答率 (Accuracy) や ARI を算出・表示
+       - 実行例 (類似度計算と評価の連続実行):
+         : cat npy_list.txt | python make_W_main2.py $n_neighbors 2 $sigma_alpha $sigma_theta | python spectral_eval.py - 2 "true_labels.txt"
+
+* 構成ファイルやフォルダ
+
+** フォルダ
+- exam_HU フォルダ : 脳の実データを使った makeit 実験用のフォルダ
+  - data : 脳の実データが .txt で入っている
+- exam_SB フォルダ : SB グラフを使った mekeit 実験用のフォルダ
+
+** プログラムファイル
+- shift_vec.py
+  - 固有値シフトを用いた低ランク近似を行う
+  - 入力
+    - 固有値，固有ベクトル，低ランク近似の際のランク数，シフト量
+  - 出力
+    - 低ランク近似で選択した固有ベクトル(k j val) 形式
+  - 実行例は以下
+    : python shift_vec.py eig-tmp_$$-$s.dat eigvec-tmp_$$-$s.dat $r $score_shift
+| パラメータ           | 意味                     |
+|----------------------+--------------------------|
+| eig-tmp_$$-$s.dat    | 固有値データ             |
+| eigvec-tmp_$$-$s.dat | 固有ベクトルデータ       |
+| r                    | 選択する固有ベクトルの数 |
+| score_shift          | シフト量                 |
+
+
+- convert_to_subspace.py
+  - 選択した固有ベクトルの正規直交化を行う
+  - 入力
+    - 固有ベクトル，out_put の名前
+  - 出力
+    - 正規直交化された固有ベクトルのまとまり .npy 形式
+  - 実行例は以下
+    : python convert_to_subspace.py "name.npy"
+| パラメータ                 | 意味                             |
+|----------------------------+----------------------------------|
+| "name.npy"                 | 出力ファイルの名前               |
+
+
+- make_W_main2.py
+  - 類似度行列 W を作成する
+  - 入力
+    - .npy ファイル，写像する近傍点の数，PCA 次元，$\sigma_\alpha$，$\sigma_\theta$
+  - 出力
+    - 類似度行列 W 
+  - 実行例は以下
+    : ls *.npy | python make_W.py [n_neighbors] [pca_dim] [sigma_alpha] [sigma_theta]
+
+| パラメータ  | 意味               |
+|-------------+--------------------|
+| n_neighbors | 写像する近傍点の数 |
+| pca_dim     | PCA 次元           |
+| sigma_alpha | パラメータ         |
+| sigma_theta | パラメータ         |
+
+
+- spectral_eval.py
+  - スペクトラルクラスタリングを実行する
+  - 入力
+    - 類似度行列 W ，正解ラベル
+  - 出力
+    - クラスタリング結果
+  - 実行例は以下
+    : python spectral_eval.py <W_matrix_file> <true_labels.txt>"
+
+ | パラメータ      | 意味       |
+ |-----------------+------------|
+ | W_matrix_file   | 類似度行列 |
+ | true_labels.txt | 正解ラベル |
+
+
+
+*** shift_vec.pyを実行するうえで必要なプログラム
+- top_k_key.py
+  - |lam - c| が大きい順に上位 r 個のインデックスを取得
+  - 実行例は以下
+    : from top_k_key import TopKKey
+    :       top_indexes = TopKKey(self._rank)
+    :       for k in range(self._n):
+    :           top_indexes.add_key(abs(self._eigs[k] - self._shift_val), k)
+    :       self._used_indexes = top_indexes.get_keys()
+    
+  - 以下が出力できる
+    - 上位 r 個のインデックス
+
+*** find_opt_c.sh を実行するうえで必要なプログラム
+- calc_error.py
+  - 近似誤差を出力
+  - 実行例は以下
+    : ./calc_error.py $n $N $eig_file $c
+  - 以下が出力できる
+    - 近似誤差

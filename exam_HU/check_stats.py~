@@ -1,0 +1,38 @@
+import sys
+
+def check_brain_stats(file_path):
+    nodes = set()
+    edges = 0
+    
+    with open(file_path, 'r') as f:
+        for line in f:
+            parts = line.split()
+            # 数値データ（node1 node2 weight）の行だけをカウント
+            if len(parts) >= 3:
+                try:
+                    u, v, w = float(parts[0]), float(parts[1]), float(parts[2])
+                    # 重みが0より大きいエッジのみをカウント
+                    if w > 0:
+                        nodes.add(u)
+                        nodes.add(v)
+                        edges += 1
+                except ValueError:
+                    continue
+
+    n = 40  # 指定いただいたノード数
+    m = edges
+    
+    # 計算式
+    k_avg = (2 * m) / n
+    p = m / (n * (n - 1) / 2) # 40ノードの場合、分母は780
+    
+    print(f"--- 解析結果: {file_path} ---")
+    print(f"エッジ数 (m)      : {m}")
+    print(f"平均次数 (k_avg)  : {k_avg:.4f}")
+    print(f"エッジ生成確率 (p) : {p:.4f}")
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        print("Usage: python check_stats.py <your_topology_file>")
+    else:
+        check_brain_stats(sys.argv[1])
